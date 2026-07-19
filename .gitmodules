@@ -7,3 +7,6 @@
 [submodule "projects/mask2former"]
 	path = projects/mask2former
 	url = https://github.com/facebookresearch/Mask2Former.git
+[submodule "projects/detectron2"]
+	path = projects/detectron2
+	url = https://github.com/facebookresearch/detectron2.git

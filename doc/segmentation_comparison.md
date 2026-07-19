@@ -10,10 +10,10 @@
   - SAM 3：`projects/sam3`
   - Grounded SAM 2：`projects/grounded-sam2`
   - Mask2Former：`projects/mask2former`
-- 创建三个基础 Conda 环境；目前只创建了 Python 基础环境，还没有在其中安装 PyTorch 和项目依赖：
+- 创建三个独立 Conda 环境：
   - `segcomp-sam3`：Python 3.12
   - `segcomp-grounded-sam2`：Python 3.10
-  - `segcomp-mask2former`：Python 3.8
+  - `segcomp-mask2former-5090`：Python 3.10，已安装 PyTorch 2.7.1/cu128
 
 三个项目的模型权重已经下载完成，并放在各自项目目录内。后续实验只读取本地 checkpoint，不再使用 Hugging Face、在线模型缓存或自动下载逻辑。
 
@@ -149,37 +149,78 @@ projects/grounded-sam2/gdino_checkpoints/
 
 基础对比只使用 `grounded_sam2_local_demo.py`，它读取上述本地 SAM 2 和 Grounding DINO 权重。不要使用 `grounded_sam2_hf_model_demo.py`，也不要让 Grounding DINO 回退到在线模型。如果使用 Grounding DINO 1.5/1.6 或 DINO-X，还需要 DDS API token；第一轮不纳入这些外部 API pipeline。
 
-### 3.3 Mask2Former
+### 3.3 Mask2Former（RTX 5090）
 
-Mask2Former 上游仓库较旧，官方安装示例使用 Python 3.8、PyTorch 1.9.0、torchvision 0.10.0 和 CUDA 11.1，同时依赖 Detectron2，并需要编译 `MSDeformAttn`：
+Mask2Former 上游仓库较旧，官方示例中的 Python 3.8、PyTorch 1.9.0、torchvision 0.10.0 和 CUDA 11.1 组合不支持 RTX 5090 的 `sm_120`。当前使用单独的 5090 环境，并从源码编译 Detectron2 和 Mask2Former 的 `MSDeformAttn` CUDA 算子。
+
+当前环境：
+
+| 项目 | 版本/路径 |
+| --- | --- |
+| Conda 环境 | `segcomp-mask2former-5090` |
+| Python | 3.10 |
+| PyTorch | 2.7.1+cu128 |
+| GPU | RTX 5090，compute capability `(12, 0)` |
+| CUDA toolkit | `/usr/local/cuda-12.8` |
+| 编译架构 | `sm_120` |
+
+编译前必须使用 CUDA 12.8。当前 `/usr/local/cuda` 指向 CUDA 13.0，不能直接用于编译 cu128 的 PyTorch 扩展：
 
 ```bash
-conda activate segcomp-mask2former
-conda install pytorch==1.9.0 torchvision==0.10.0 cudatoolkit=11.1 \\
-  -c pytorch -c nvidia
+conda activate segcomp-mask2former-5090
 
-cd projects/mask2former
-python -m pip install -r requirements.txt
-python -m pip install -U opencv-python
+export CUDA_HOME=/usr/local/cuda-12.8
+export PATH="$CUDA_HOME/bin:$PATH"
+export LD_LIBRARY_PATH="$CUDA_HOME/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export TORCH_CUDA_ARCH_LIST="12.0"
 
-# Detectron2 是 Mask2Former 的外部依赖；需要选择与 PyTorch/CUDA 匹配的版本
-python -m pip install -e /path/to/detectron2
-python -m pip install git+https://github.com/cocodataset/panopticapi.git
-python -m pip install git+https://github.com/mcordts/cityscapesScripts.git
-
-cd mask2former/modeling/pixel_decoder/ops
-sh make.sh
+nvcc --version
 ```
 
-从 [Mask2Former Model Zoo](https://github.com/facebookresearch/Mask2Former/blob/main/MODEL_ZOO.md) 获取的 `.pkl` 权重已经放在 Mask2Former 子模块内部：
+安装 Detectron2。为锁定源码版本，建议后续将 Detectron2 加入 `projects/detectron2` 子模块；也可以先使用已有的本地源码目录：
+
+```bash
+git submodule add https://github.com/facebookresearch/detectron2.git projects/detectron2
+python -m pip install --upgrade pip ninja
+python -m pip install -e projects/detectron2
+```
+
+安装 Mask2Former 依赖：
+
+```bash
+python -m pip install -r projects/mask2former/requirements.txt
+python -m pip install opencv-python pycocotools
+```
+
+编译 Mask2Former 的自定义 CUDA 算子：
+
+```bash
+cd projects/mask2former/mask2former/modeling/pixel_decoder/ops
+python setup.py build install
+```
+
+编译后运行算子测试：
+
+```bash
+python test.py
+```
+
+从 [Mask2Former Model Zoo](https://github.com/facebookresearch/Mask2Former/blob/main/MODEL_ZOO.md) 获取的权重放在：
 
 ```text
 projects/mask2former/checkpoints/
 ```
 
-运行 `demo.py` 时使用 `projects/mask2former/checkpoints/<已下载的-model>.pkl`，不要把权重下载到仓库根目录。
+`R-50.pkl` 和 `R-103.pkl` 是 backbone 预训练权重，不是完整的 Mask2Former 推理权重。运行 demo 需要与 config 匹配的 `model_final_*.pkl`，并通过 `MODEL.WEIGHTS` 显式传入。
 
-注意：官方示例的 PyTorch/CUDA 版本与当前新一代 GPU 可能不兼容。若在 RTX 50 系列上运行，优先确认 PyTorch、CUDA toolkit、Detectron2 和 `MSDeformAttn` 是否支持对应的 GPU 架构；不要因为安装成功就默认结果可用。若需要严格锁定 Detectron2 版本，可以后续把 Detectron2 也作为 `projects/detectron2` 子模块管理。
+RTX 5090 兼容性检查：
+
+```bash
+python -c 'import torch; print(torch.__version__, torch.version.cuda, torch.cuda.get_device_name(0), torch.cuda.get_device_capability(0), torch.cuda.get_arch_list())'
+python -m detectron2.utils.collect_env
+```
+
+不要再安装官方旧示例中的 `torch==1.9.0`、`torchvision==0.10.0` 或 `cudatoolkit=11.1`。Detectron2、PyTorch、torchvision 和本地 CUDA 编译器必须保持版本匹配。
 
 ## 4. `data/80vp` 输入定义
 
