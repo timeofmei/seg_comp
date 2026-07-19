@@ -1,0 +1,9 @@
+[submodule "projects/sam3"]
+	path = projects/sam3
+	url = https://github.com/facebookresearch/sam3.git
+[submodule "projects/grounded-sam2"]
+	path = projects/grounded-sam2
+	url = https://github.com/IDEA-Research/Grounded-SAM-2.git
+[submodule "projects/mask2former"]
+	path = projects/mask2former
+	url = https://github.com/facebookresearch/Mask2Former.git
