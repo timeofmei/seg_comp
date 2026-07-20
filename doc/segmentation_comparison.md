@@ -12,10 +12,10 @@
   - Mask2Former：`projects/mask2former`
 - 创建三个独立 Conda 环境：
   - `segcomp-sam3`：Python 3.12
-  - `segcomp-grounded-sam2`：Python 3.10
+  - `segcomp-grounded-sam2-5090`：Python 3.10，PyTorch 2.7.1/cu128
   - `segcomp-mask2former-5090`：Python 3.10，已安装 PyTorch 2.7.1/cu128
 
-三个项目的模型权重已经下载完成，并放在各自项目目录内。后续实验只读取本地 checkpoint，不再使用 Hugging Face、在线模型缓存或自动下载逻辑。
+三个项目的主要模型权重已经下载完成，并放在各自项目目录内。SAM3 checkpoint 必须继续使用本地文件，禁止从 Hugging Face 自动下载 SAM3 权重；Grounded SAM2 等其他项目可以按上游实现使用 Hugging Face。为了保证实验可复现，主要模型 checkpoint 仍应优先显式指定本地文件。
 
 当前子模块指针（2026-07-19）：
 
@@ -120,23 +120,29 @@ video_model = build_sam3_video_model(
 )
 ```
 
-`<已下载的-sam3-checkpoint>.pt` 替换为实际文件名。不要调用默认会自动获取权重的构造方式，也不要设置 `HF_HOME` 或执行 `hf auth login`。
+`<已下载的-sam3-checkpoint>.pt` 替换为实际文件名。不要调用默认会自动获取 SAM3 checkpoint 的构造方式，也不要让 SAM3 回退到 Hugging Face。SAM3 的 tokenizer/BPE 资源应使用项目内文件。
 
 ### 3.2 Grounded SAM 2
 
 Grounded SAM 2 由 SAM 2、Grounding DINO 以及可选的 Florence-2/DINO-X 组成。上游示例使用 Python 3.10、PyTorch >= 2.3.1、torchvision >= 0.18.1，并需要编译 Grounding DINO 的 CUDA Deformable Attention：
 
 ```bash
-conda activate segcomp-grounded-sam2
+conda activate segcomp-grounded-sam2-5090
 cd projects/grounded-sam2
 
 python -m pip install --upgrade pip
-# 按本机驱动和 CUDA toolkit 选择对应的 PyTorch wheel
-python -m pip install torch torchvision torchaudio
+python -m pip install \
+  torch==2.7.1 torchvision==0.22.1 torchaudio==2.7.1 \
+  --index-url https://download.pytorch.org/whl/cu128
 
-# CUDA_HOME 必须指向包含 bin/nvcc 的本地 CUDA toolkit
-export CUDA_HOME=/path/to/cuda-12.1
+# CUDA_HOME 必须指向 CUDA 12.8，并确保 RTX 5090 编译目标为 sm_120
+export CUDA_HOME=/usr/local/cuda-12.8
+export PATH="$CUDA_HOME/bin:$PATH"
+export LD_LIBRARY_PATH="$CUDA_HOME/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export TORCH_CUDA_ARCH_LIST="12.0"
+
 python -m pip install -e .
+python -m pip install -r grounding_dino/requirements.txt
 python -m pip install --no-build-isolation -e grounding_dino
 ```
 
@@ -147,7 +153,7 @@ projects/grounded-sam2/checkpoints/
 projects/grounded-sam2/gdino_checkpoints/
 ```
 
-基础对比只使用 `grounded_sam2_local_demo.py`，它读取上述本地 SAM 2 和 Grounding DINO 权重。不要使用 `grounded_sam2_hf_model_demo.py`，也不要让 Grounding DINO 回退到在线模型。如果使用 Grounding DINO 1.5/1.6 或 DINO-X，还需要 DDS API token；第一轮不纳入这些外部 API pipeline。
+基础对比继续使用 `grounded_sam2_local_demo.py`，它读取上述本地 SAM 2 和 Grounding DINO 权重；Grounding DINO 默认的 `bert-base-uncased` tokenizer/language model 可以从 Hugging Face 加载。`grounded_sam2_hf_model_demo.py` 以及 Grounding DINO 1.5/1.6、DINO-X 等切换检测器或依赖外部 API 的 pipeline 不纳入第一轮基线。
 
 ### 3.3 Mask2Former（RTX 5090）
 
@@ -240,7 +246,7 @@ scripts/smoke_test_mask2former.py
 scripts/smoke_test_common.py
 ```
 
-执行入口如下（实现完成后再显式执行；不会自动下载 Hugging Face 权重）：
+执行入口如下（SAM3 不会自动下载 Hugging Face checkpoint，Grounded SAM2 允许按需从 Hugging Face 加载其文本编码器资源）：
 
 ```bash
 ./scripts/run_single_image_smoke_test.sh --model all
@@ -261,6 +267,76 @@ scripts/smoke_test_common.py
 - `overlay.png`：用于人工检查的可视化结果。
 
 当前阶段只做接口、checkpoint 和输出格式验证，不把 smoke test 结果当作最终 benchmark 指标。
+
+### 3.5 80 张首帧全量比较
+
+新增的全量入口会在每个 Conda 环境中只加载一次模型，然后处理
+`data/80vp/first_frame_static/images/cam_*/frame_00000.jpg` 的 80 张图片：
+
+```bash
+./scripts/run_full_comparison.sh --model all
+```
+
+默认统一目标类别配置为：
+
+```text
+config/full_comparison_targets.txt
+```
+
+Mask2Former 使用 COCO 类别；其中 `table` 映射到 `dining table/table-merged`，`pliers` 不在该模型的类别集合中，会被标记为不支持并过滤掉。
+
+也可以只运行一个项目：
+
+```bash
+./scripts/run_full_comparison.sh --model sam3
+./scripts/run_full_comparison.sh --model grounded-sam2
+./scripts/run_full_comparison.sh --model mask2former
+```
+
+也可以覆盖统一类别：
+
+```bash
+./scripts/run_full_comparison.sh \
+  --model all \
+  --classes "person,table,chair,keyboard,mouse,cell phone"
+```
+
+默认输出到 `outputs/full_comparison_target/`，目录结构为：
+
+```text
+outputs/full_comparison_target/
+├── sam3/
+│   ├── summary.json
+│   └── cam_*/
+├── grounded-sam2/
+│   ├── summary.json
+│   └── cam_*/
+└── mask2former/
+    ├── summary.json
+    └── cam_*/
+```
+
+每个 `cam_*` 目录包含 `predictions.json`、`masks/` 和 `overlay.png`；`summary.json` 汇总图片数量、模型加载时间、逐图推理时间和结果路径。为避免误覆盖已有实验，输出目录存在时脚本会退出；确认需要重跑时添加 `--overwrite`。
+
+生成横向比较报告：
+
+```bash
+./scripts/generate_comparison_report.sh
+```
+
+报告包括模型总实例数、类别覆盖率、mask 面积、score、推理耗时，以及同一相机和类别下模型两两的 mask IoU/Dice、一致性和不支持类别说明。报告路径为 `outputs/full_comparison_target/comparison_report.md`，原始指标保存为 `comparison_metrics.json`。
+
+从已有结果中挑选三个视点，横向拼接三个模型的 `overlay.png`：
+
+```bash
+./scripts/create_overlay_contact_sheet.sh
+```
+
+默认使用 `cam_20、cam_40、cam_80`，列顺序为 `SAM3 | Grounded SAM2 | Mask2Former`，结果写入 `outputs/full_comparison_target/overlay_comparison/`。如需换视点，可传入三个相机名：
+
+```bash
+./scripts/create_overlay_contact_sheet.sh --cameras cam_1,cam_40,cam_80
+```
 
 ## 4. `data/80vp` 输入定义
 

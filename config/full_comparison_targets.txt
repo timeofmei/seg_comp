@@ -1,0 +1,1 @@
+person,table,chair,keyboard,mouse,pliers

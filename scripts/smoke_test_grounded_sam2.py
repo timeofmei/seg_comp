@@ -29,6 +29,7 @@ from grounding_dino.groundingdino.util.inference import (  # noqa: E402
 )
 from sam2.build_sam import build_sam2  # noqa: E402
 from sam2.sam2_image_predictor import SAM2ImagePredictor  # noqa: E402
+from full_comparison_common import normalize_instance_masks  # noqa: E402
 from smoke_test_common import save_predictions, synchronize_cuda  # noqa: E402
 
 
@@ -127,6 +128,7 @@ def main() -> None:
     synchronize_cuda(torch)
     inference_seconds = time.perf_counter() - inference_start
 
+    masks = normalize_instance_masks(masks)
     confidences = confidences.detach().cpu().numpy()
     labels = list(labels)
     records = [

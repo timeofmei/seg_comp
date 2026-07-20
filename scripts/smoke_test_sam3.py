@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import sys
 import time
 from pathlib import Path
@@ -58,16 +59,22 @@ def main() -> None:
     load_seconds = time.perf_counter() - load_start
 
     inference_start = time.perf_counter()
-    state = processor.set_image(image)
-    state = processor.set_text_prompt(state=state, prompt=args.prompt)
+    autocast_context = (
+        torch.autocast(device_type="cuda", dtype=torch.bfloat16)
+        if args.device.startswith("cuda")
+        else contextlib.nullcontext()
+    )
+    with autocast_context:
+        state = processor.set_image(image)
+        state = processor.set_text_prompt(state=state, prompt=args.prompt)
     synchronize_cuda(torch)
     inference_seconds = time.perf_counter() - inference_start
 
     masks = state["masks"].detach().cpu().numpy()
     if masks.ndim == 4:
         masks = masks[:, 0]
-    boxes = state["boxes"].detach().cpu().numpy()
-    scores = state["scores"].detach().cpu().numpy()
+    boxes = state["boxes"].float().detach().cpu().numpy()
+    scores = state["scores"].float().detach().cpu().numpy()
     records = [
         {
             "mask": mask,

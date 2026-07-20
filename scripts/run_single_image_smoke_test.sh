@@ -85,7 +85,7 @@ run_sam3() {
 }
 
 run_grounded_sam2() {
-    conda run --no-capture-output -n segcomp-grounded-sam2 \
+    conda run --no-capture-output -n segcomp-grounded-sam2-5090 \
         python "$SCRIPT_DIR/smoke_test_grounded_sam2.py" \
         --image "$IMAGE" \
         --prompt "$PROMPT" \
