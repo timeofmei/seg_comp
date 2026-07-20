@@ -205,6 +205,8 @@ python setup.py build install
 python test.py
 ```
 
+Mask2Former 的权重下载必须先参考项目内的 [MODEL_ZOO.md](../projects/mask2former/MODEL_ZOO.md)。该文件按数据集、任务类型和 backbone 列出了对应的 config、完整模型 checkpoint 下载地址及 model id；不要只按文件名搜索一个通用的 `model_final.pkl`。
+
 从 [Mask2Former Model Zoo](https://github.com/facebookresearch/Mask2Former/blob/main/MODEL_ZOO.md) 获取的权重放在：
 
 ```text
@@ -221,6 +223,44 @@ python -m detectron2.utils.collect_env
 ```
 
 不要再安装官方旧示例中的 `torch==1.9.0`、`torchvision==0.10.0` 或 `cudatoolkit=11.1`。Detectron2、PyTorch、torchvision 和本地 CUDA 编译器必须保持版本匹配。
+
+### 3.4 单图 smoke test
+
+根目录提供了统一入口和三个项目的本地权重适配器。默认使用
+`data/80vp/first_frame_static/images/cam_1/frame_00000.jpg`；SAM3 和 Grounded SAM2
+默认 prompt 为 `person.`，Mask2Former 使用 COCO 全景分割配置，不使用文本 prompt。
+
+实现文件：
+
+```text
+scripts/run_single_image_smoke_test.sh
+scripts/smoke_test_sam3.py
+scripts/smoke_test_grounded_sam2.py
+scripts/smoke_test_mask2former.py
+scripts/smoke_test_common.py
+```
+
+执行入口如下（实现完成后再显式执行；不会自动下载 Hugging Face 权重）：
+
+```bash
+./scripts/run_single_image_smoke_test.sh --model all
+```
+
+也可以只测试一个项目：
+
+```bash
+./scripts/run_single_image_smoke_test.sh --model sam3
+./scripts/run_single_image_smoke_test.sh --model grounded-sam2 --prompt "person."
+./scripts/run_single_image_smoke_test.sh --model mask2former
+```
+
+输出目录默认为 `outputs/smoke/cam_1/`，每个项目下包含：
+
+- `predictions.json`：统一的图片尺寸、checkpoint、prompt、耗时和实例记录；
+- `masks/mask_*.png`：单实例二值 mask；
+- `overlay.png`：用于人工检查的可视化结果。
+
+当前阶段只做接口、checkpoint 和输出格式验证，不把 smoke test 结果当作最终 benchmark 指标。
 
 ## 4. `data/80vp` 输入定义
 
